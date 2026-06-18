@@ -1,5 +1,6 @@
 import os
 import datetime
+import time
 import requests
 from google import genai
 
@@ -66,20 +67,16 @@ def text_to_blocks(text: str) -> list:
 if now.weekday() == 6:
     print("📊 Hôm nay Chủ Nhật — Bắt đầu quét dữ liệu để lập báo cáo chiến thuật...")
     
-    # Lấy 25 trang gần nhất để bao quát toàn bộ lịch sử 2 tuần qua
     query_url = f"https://api.notion.com/v1/databases/{DATABASE_ID}/query"
     query_data = {"sorts": [{"property": "Date", "direction": "descending"}], "page_size": 25}
     res = requests.post(query_url, headers=HEADERS, json=query_data).json()
     
     pages = res.get('results', [])
-    # Lọc bỏ các trang báo cáo cũ nếu có, chỉ giữ lại trang tập gym thực sự
     gym_pages = [p for p in pages if "Tổng kết" not in p['properties'].get('Name', {}).get('title', [{}])[0].get('plain_text', '')]
 
-    # Nhóm các trang theo loại buổi tập (Thân trên A, Thân dưới...)
     grouped_workouts = {}
     for p in gym_pages:
         p_name = p['properties'].get('Name', {}).get('title', [{}])[0].get('plain_text', '')
-        # Tìm xem tên trang thuộc buổi tập nào
         buoi_loai = None
         for b_id, b_name in LICH_TAP.items():
             if b_name != "Nghỉ" and b_name in p_name:
@@ -91,11 +88,9 @@ if now.weekday() == 6:
                 grouped_workouts[buoi_loai] = []
             grouped_workouts[buoi_loai].append(p)
 
-    # Thu thập dữ liệu so sánh tuần này và tuần trước của từng buổi
     comparison_data = ""
     for buoi_name, buoi_pages in grouped_workouts.items():
         if len(buoi_pages) >= 1:
-            # Sắp xếp theo thứ tự thời gian tăng dần để dễ so sánh
             buoi_pages.reverse() 
             
             this_week_page = buoi_pages[-1]
@@ -118,7 +113,7 @@ if now.weekday() == 6:
         print("❌ Không đủ dữ liệu tuần này và tuần trước để tiến hành phân tích.")
         exit()
 
-    # Gửi dữ liệu cho Gemini bắt phân tích Progressive Overload
+    # Gửi dữ liệu cho Gemini bắt phân tích Progressive Overload (Có Auto-Retry)
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = f"""Bạn là một chuyên gia huấn luyện thể hình (PT AI) chuyên sâu về Progressive Overload. 
 Hãy đọc dữ liệu đối chiếu giữa tuần này và tuần trước của tôi dưới đây:
@@ -130,8 +125,22 @@ Nhiệm vụ của bạn: Hãy viết một bản báo cáo tổng kết ngắn 
 2. Đưa ra chỉ thị cụ thể cho tuần sau (Ví dụ: 'Tuần sau buổi Thân trên A bài Bench Press nhớ nâng lên 40kg vì tuần này đã đạt max 8 rep', 'Bài Lat Pulldown giữ nguyên tạ nhưng cố thêm 1 rep pha âm'...).
 3. Viết theo văn phong mạnh mẽ, thúc đẩy động lực, ngắn gọn bằng gạch đầu dòng, không dài dòng văn tự."""
 
-    response = client.models.generate_content(model='gemini-2.5-flash', contents=prompt)
-    report_text = response.text.strip()
+    max_retries = 3
+    report_text = ""
+    for attempt in range(max_retries):
+        try:
+            response = client.models.generate_content(model='gemini-2.5-flash', contents=prompt)
+            report_text = response.text.strip()
+            print("✅ Gemini đã phân tích xong báo cáo tuần!")
+            break
+        except Exception as e:
+            print(f"⚠️ Google báo lỗi lần {attempt + 1}: {e}")
+            if attempt < max_retries - 1:
+                print("⏳ Máy chủ kẹt mạng, kiên nhẫn chờ 30 giây rồi chọc lại...")
+                time.sleep(30)
+            else:
+                print("❌ Đầu hàng! Google sập quá 3 lần. Chịu thua hôm nay!")
+                exit()
 
     # Đẩy báo cáo lên Notion thành một trang đặc biệt
     create_url = "https://api.notion.com/v1/pages"
@@ -197,8 +206,22 @@ Nhiệm vụ: Tạo template cho buổi tập hôm nay bằng cách:
 - Format mỗi set: Set X: YYkg x ___ reps.
 - Chỉ trả về nội dung sạch, không giải thích thêm."""
 
-response = client.models.generate_content(model='gemini-2.5-flash', contents=prompt)
-clean_template = response.text.strip()
+max_retries = 3
+clean_template = ""
+for attempt in range(max_retries):
+    try:
+        response = client.models.generate_content(model='gemini-2.5-flash', contents=prompt)
+        clean_template = response.text.strip()
+        print("✅ Gemini đã tạo template xong!")
+        break
+    except Exception as e:
+        print(f"⚠️ Google báo lỗi lần {attempt + 1}: {e}")
+        if attempt < max_retries - 1:
+            print("⏳ Máy chủ kẹt mạng, kiên nhẫn chờ 30 giây rồi chọc lại...")
+            time.sleep(30)
+        else:
+            print("❌ Đầu hàng! Google sập quá 3 lần. Chịu thua hôm nay!")
+            exit()
 
 create_url = "https://api.notion.com/v1/pages"
 new_page_data = {
