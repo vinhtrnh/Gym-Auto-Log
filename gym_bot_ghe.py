@@ -22,7 +22,7 @@ LICH_TAP = {
     2: "Nghỉ",
     3: "Thân trên",
     4: "Thân dưới",
-    5: "Tay vai",
+    5: "Tay Vai",
     6: "Nghỉ" # Chủ Nhật nghỉ tập -> Dùng làm ngày tổng kết
 }
 
