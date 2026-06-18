@@ -114,7 +114,7 @@ Nhiệm vụ: Tạo template cho buổi tập hôm nay bằng cách:
 - Chỉ trả về nội dung sạch, không giải thích thêm"""
 
 response = client.models.generate_content(
-    model='Gemini 2.5 Flash',
+    model='gemini-2.5-flash',
     contents=prompt
 )
 clean_template = response.text.strip()
