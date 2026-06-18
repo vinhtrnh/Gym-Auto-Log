@@ -44,25 +44,32 @@ def call_gemini(prompt: str) -> str:
 
 def get_last_week_log(session_name: str) -> str | None:
     """Tìm log của buổi cùng tên ở tuần trước."""
-    one_week_ago = (datetime.now() - timedelta(days=9)).isoformat()
+    # Notion date filter cần format YYYY-MM-DD
+    nine_days_ago = (datetime.now() - timedelta(days=9)).strftime("%Y-%m-%d")
     url = f"https://api.notion.com/v1/databases/{NOTION_DB_ID}/query"
+
+    # Query theo date range, sau đó filter tên thủ công (tránh Notion title filter quirks)
     body = {
         "filter": {
-            "and": [
-                {"property": "Name", "title": {"contains": session_name.split(" - ")[1]}},
-                {"property": "Ngày", "date": {"after": one_week_ago}},
-            ]
+            "property": "Ngày",
+            "date": {"after": nine_days_ago},
         },
         "sorts": [{"property": "Ngày", "direction": "descending"}],
-        "page_size": 1,
+        "page_size": 20,
     }
     r = requests.post(url, headers=HEADERS, json=body)
     r.raise_for_status()
     results = r.json().get("results", [])
-    if not results:
-        return None
-    page_id = results[0]["id"]
-    return get_page_content(page_id)
+
+    # Tìm page có tên chứa tên buổi tập (filter thủ công)
+    keyword = session_name.split(" - ")[1].lower()  # vd: "thân trên b"
+    for page in results:
+        title_list = page["properties"].get("Name", {}).get("title", [])
+        title = title_list[0]["plain_text"].lower() if title_list else ""
+        if keyword in title:
+            return get_page_content(page["id"])
+
+    return None
 
 
 def get_page_content(page_id: str) -> str:
@@ -268,8 +275,7 @@ Ngắn gọn, súc tích, thực chiến."""
 def get_this_week_logs() -> dict:
     """Lấy tất cả log từ đầu tuần đến hôm nay."""
     monday = datetime.now() - timedelta(days=datetime.now().weekday())
-    monday_str = monday.strftime("%Y-%m-%d")
-    url = f"https://api.notion.com/v1/databases/{NOTION_DB_ID}/query"
+    monday_str = monday.strftime("%Y-%m-%d")    url = f"https://api.notion.com/v1/databases/{NOTION_DB_ID}/query"
     body = {
         "filter": {"property": "Ngày", "date": {"after": monday_str}},
         "sorts": [{"property": "Ngày", "direction": "ascending"}],
