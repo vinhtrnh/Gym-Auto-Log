@@ -233,8 +233,8 @@ prompt = f"""Đây là log tập gym tuần trước:\n{content_str}\n
 Nhiệm vụ: Tạo template cho buổi tập hôm nay bằng cách:
 - Giữ nguyên tên bài tập, nhóm cơ, số set, lưu ý kỹ thuật.
 - Giữ nguyên số kg (đừng thay đổi).
-- Xóa số reps cũ, thay bằng: ___ reps.
-- Format mỗi set: Set X: YYkg x ___ reps.
+- Xóa số reps cũ, thay bằng: reps.
+- Format mỗi set: Set X: YYkg x reps.
 - Chỉ trả về nội dung sạch, không giải thích thêm."""
 
 max_retries = 3
