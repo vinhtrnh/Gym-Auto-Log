@@ -15,7 +15,7 @@ HEADERS = {
     "Notion-Version": "2022-06-28"
 }
 
-# Lịch tập mẫu của ẻm (Fen sửa lại tên buổi tập cho đúng thực tế nhé)
+# Lịch tập mẫu của ẻm
 LICH_TAP = {
     0: "Thân trên",
     1: "Thân dưới",
@@ -28,6 +28,13 @@ LICH_TAP = {
 
 now = datetime.datetime.utcnow() + datetime.timedelta(hours=7)
 ten_buoi = LICH_TAP.get(now.weekday())
+
+# Hàm hỗ trợ lấy tiêu đề an toàn, tránh lỗi sập code nếu có page trống (Untitled)
+def get_page_title_safe(page) -> str:
+    title_list = page['properties'].get('Name', {}).get('title', [])
+    if not title_list:
+        return ""
+    return title_list[0].get('plain_text', '')
 
 # Hàm đọc nội dung của một Page
 def get_page_content(page_id: str, page_meta) -> str:
@@ -62,6 +69,44 @@ def text_to_blocks(text: str) -> list:
         })
     return blocks
 
+# 🛠️ HÀM BỌC THÉP VƯỢT RÀO 100 BLOCKS CỦA NOTION 🛠️
+def create_notion_page_safe(database_id, title_str, date_str, text_content):
+    blocks = text_to_blocks(text_content)
+    
+    # 1. Tạo trang với tối đa 100 blocks đầu tiên
+    create_url = "https://api.notion.com/v1/pages"
+    new_page_data = {
+        "parent": {"database_id": database_id},
+        "properties": {
+            "Name": {"title": [{"text": {"content": title_str}}]},
+            "Date": {"date": {"start": date_str}}
+        },
+        "children": blocks[:100]
+    }
+    
+    res = requests.post(create_url, headers=HEADERS, json=new_page_data)
+    if res.status_code != 200:
+        print(f"❌ Lỗi tạo page: {res.text}")
+        return
+        
+    page_data = res.json()
+    page_id = page_data['id']
+    page_url = page_data.get('url')
+    
+    # 2. Thuật toán Cắt lát: Đẩy tiếp phần còn thừa (nếu text quá dài)
+    remaining_blocks = blocks[100:]
+    while remaining_blocks:
+        chunk = remaining_blocks[:100]
+        remaining_blocks = remaining_blocks[100:]
+        append_url = f"https://api.notion.com/v1/blocks/{page_id}/children"
+        append_res = requests.patch(append_url, headers=HEADERS, json={"children": chunk})
+        if append_res.status_code != 200:
+            print(f"⚠️ Bị kẹt lúc nhồi thêm text phụ: {append_res.text}")
+            break
+            
+    print(f"✅ Đã tạo/nhồi text thành công! Mở Notion xem đi fen: {page_url}")
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # TRƯỜNG HỢP 1: CHỦ NHẬT - CHẠY BÁO CÁO TỔNG KẾT TUẦN
 # ═════════════════════════════════════════════════════════════════════════════
@@ -73,11 +118,11 @@ if now.weekday() == 6:
     res = requests.post(query_url, headers=HEADERS, json=query_data).json()
     
     pages = res.get('results', [])
-    gym_pages = [p for p in pages if "Tổng kết" not in p['properties'].get('Name', {}).get('title', [{}])[0].get('plain_text', '')]
+    gym_pages = [p for p in pages if get_page_title_safe(p) and "Tổng kết" not in get_page_title_safe(p)]
 
     grouped_workouts = {}
     for p in gym_pages:
-        p_name = p['properties'].get('Name', {}).get('title', [{}])[0].get('plain_text', '')
+        p_name = get_page_title_safe(p)
         buoi_loai = None
         for b_id, b_name in LICH_TAP.items():
             if b_name != "Nghỉ" and b_name in p_name:
@@ -142,20 +187,8 @@ Nhiệm vụ của bạn: Hãy viết một bản báo cáo tổng kết ngắn 
                 print("❌ Đầu hàng! Google sập quá 3 lần.")
                 exit()
 
-    create_url = "https://api.notion.com/v1/pages"
-    new_page_data = {
-        "parent": {"database_id": DATABASE_ID},
-        "properties": {
-            "Name": {"title": [{"text": {"content": f"🏆 [BÁO CÁO] Tổng kết & Chiến thuật tuần này ({now.day}/{now.month})"}}]},
-            "Date": {"date": {"start": now.strftime("%Y-%m-%d")}}
-        },
-        "children": text_to_blocks(report_text)
-    }
-    create_res = requests.post(create_url, headers=HEADERS, json=new_page_data)
-    if create_res.status_code == 200:
-        print(f"✅ Đã lập báo cáo thành công cho ghệ: {create_res.json().get('url')}")
-    else:
-        print(f"❌ Lỗi khi tạo trang báo cáo: {create_res.text}")
+    title = f"🏆 [BÁO CÁO] Tổng kết & Chiến thuật tuần này ({now.day}/{now.month})"
+    create_notion_page_safe(DATABASE_ID, title, now.strftime("%Y-%m-%d"), report_text)
     exit()
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -221,18 +254,5 @@ for attempt in range(max_retries):
             print("❌ Đầu hàng! Google sập quá 3 lần.")
             exit()
 
-create_url = "https://api.notion.com/v1/pages"
-new_page_data = {
-    "parent": {"database_id": DATABASE_ID},
-    "properties": {
-        "Name": {"title": [{"text": {"content": f"{ten_buoi} ({now.day}/{now.month})"}}]},
-        "Date": {"date": {"start": now.strftime("%Y-%m-%d")}}
-    },
-    "children": text_to_blocks(clean_template)
-}
-
-create_res = requests.post(create_url, headers=HEADERS, json=new_page_data)
-if create_res.status_code == 200:
-    print(f"✅ Tạo thành công log ngày mới cho ẻm! Link: {create_res.json().get('url')}")
-else:
-    print(f"❌ Lỗi: {create_res.text}")
+title = f"{ten_buoi} ({now.day}/{now.month})"
+create_notion_page_safe(DATABASE_ID, title, now.strftime("%Y-%m-%d"), clean_template)
