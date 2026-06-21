@@ -27,7 +27,14 @@ LICH_TAP = {
 now = datetime.datetime.utcnow() + datetime.timedelta(hours=7)
 ten_buoi = LICH_TAP.get(now.weekday())
 
-# Hàm đọc nội dung của một Page (ưu tiên Body block, fallback sang cột Text)
+# Hàm hỗ trợ lấy tiêu đề an toàn, tránh lỗi trang trống (Untitled)
+def get_page_title_safe(page) -> str:
+    title_list = page['properties'].get('Name', {}).get('title', [])
+    if not title_list:
+        return ""
+    return title_list[0].get('plain_text', '')
+
+# Hàm đọc nội dung của một Page
 def get_page_content(page_id: str, page_meta) -> str:
     try:
         url = f"https://api.notion.com/v1/blocks/{page_id}/children?page_size=100"
@@ -49,7 +56,7 @@ def get_page_content(page_id: str, page_meta) -> str:
     except:
         return ""
 
-# Hàm chuyển chữ thành Paragraph Blocks để đẩy lên Notion
+# Hàm chuyển chữ thành Paragraph Blocks
 def text_to_blocks(text: str) -> list:
     blocks = []
     for line in text.split('\n'):
@@ -60,6 +67,42 @@ def text_to_blocks(text: str) -> list:
         })
     return blocks
 
+# 🛠️ HÀM BỌC THÉP VƯỢT RÀO 100 BLOCKS CỦA NOTION 🛠️
+def create_notion_page_safe(database_id, title_str, date_str, text_content):
+    blocks = text_to_blocks(text_content)
+    
+    # 1. Tạo trang với tối đa 100 blocks đầu tiên
+    create_url = "https://api.notion.com/v1/pages"
+    new_page_data = {
+        "parent": {"database_id": database_id},
+        "properties": {
+            "Name": {"title": [{"text": {"content": title_str}}]},
+            "Date": {"date": {"start": date_str}}
+        },
+        "children": blocks[:100] # Giới hạn đúng 100 để không bị văng lỗi
+    }
+    
+    res = requests.post(create_url, headers=HEADERS, json=new_page_data)
+    if res.status_code != 200:
+        print(f"❌ Lỗi tạo page: {res.text}")
+        return
+        
+    page_data = res.json()
+    page_id = page_data['id']
+    page_url = page_data.get('url')
+    
+    # 2. Thuật toán Cắt lát: Đẩy tiếp phần còn thừa (nếu báo cáo dài hơn 100 dòng)
+    remaining_blocks = blocks[100:]
+    while remaining_blocks:
+        chunk = remaining_blocks[:100] # Lấy tiếp từng cục 100 dòng
+        remaining_blocks = remaining_blocks[100:]
+        append_url = f"https://api.notion.com/v1/blocks/{page_id}/children"
+        append_res = requests.patch(append_url, headers=HEADERS, json={"children": chunk})
+        if append_res.status_code != 200:
+            print(f"⚠️ Bị kẹt lúc nhồi thêm text phụ: {append_res.text}")
+            break
+            
+    print(f"✅ Đã tạo/nhồi text thành công! Mở Notion xem đi fen: {page_url}")
 
 # ═════════════════════════════════════════════════════════════════════════════
 # TRƯỜNG HỢP 1: CHỦ NHẬT - CHẠY BÁO CÁO TỔNG KẾT TUẦN
@@ -72,11 +115,11 @@ if now.weekday() == 6:
     res = requests.post(query_url, headers=HEADERS, json=query_data).json()
     
     pages = res.get('results', [])
-    gym_pages = [p for p in pages if "Tổng kết" not in p['properties'].get('Name', {}).get('title', [{}])[0].get('plain_text', '')]
+    gym_pages = [p for p in pages if get_page_title_safe(p) and "Tổng kết" not in get_page_title_safe(p)]
 
     grouped_workouts = {}
     for p in gym_pages:
-        p_name = p['properties'].get('Name', {}).get('title', [{}])[0].get('plain_text', '')
+        p_name = get_page_title_safe(p)
         buoi_loai = None
         for b_id, b_name in LICH_TAP.items():
             if b_name != "Nghỉ" and b_name in p_name:
@@ -113,7 +156,6 @@ if now.weekday() == 6:
         print("❌ Không đủ dữ liệu tuần này và tuần trước để tiến hành phân tích.")
         exit()
 
-    # Gửi dữ liệu cho Gemini bắt phân tích Progressive Overload (Có Auto-Retry)
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = f"""Bạn là một chuyên gia huấn luyện thể hình (PT AI) chuyên sâu về Progressive Overload. 
 Hãy đọc dữ liệu đối chiếu giữa tuần này và tuần trước của tôi dưới đây:
@@ -121,9 +163,9 @@ Hãy đọc dữ liệu đối chiếu giữa tuần này và tuần trước c�
 {comparison_data}
 
 Nhiệm vụ của bạn: Hãy viết một bản báo cáo tổng kết ngắn gọn, súc tích và có tính định hướng thực chiến cao theo cấu trúc:
-1. Đánh giá nhanh từng buổi tập (Thứ mấy, Buổi gì): Chỉ rõ bài nào đã tăng được tạ hoặc tăng được rep so với tuần trước. Bài nào bị chững (plateau).
-2. Đưa ra chỉ thị cụ thể cho tuần sau (Ví dụ: 'Tuần sau buổi Thân trên A bài Bench Press nhớ nâng lên 40kg vì tuần này đã đạt max 8 rep', 'Bài Lat Pulldown giữ nguyên tạ nhưng cố thêm 1 rep pha âm'...).
-3. Viết theo văn phong mạnh mẽ, thúc đẩy động lực, ngắn gọn bằng gạch đầu dòng, không dài dòng văn tự."""
+1. Đánh giá nhanh từng buổi tập: Chỉ rõ bài nào đã tăng được tạ hoặc rep so với tuần trước. Bài nào bị chững.
+2. Đưa ra chỉ thị cụ thể cho tuần sau: Ví dụ bài nào cần tăng tạ, bài nào cần giữ tạ thêm rep.
+3. Viết theo văn phong mạnh mẽ, thúc đẩy động lực, ngắn gọn bằng gạch đầu dòng."""
 
     max_retries = 3
     report_text = ""
@@ -139,26 +181,13 @@ Nhiệm vụ của bạn: Hãy viết một bản báo cáo tổng kết ngắn 
                 print("⏳ Máy chủ kẹt mạng, kiên nhẫn chờ 30 giây rồi chọc lại...")
                 time.sleep(30)
             else:
-                print("❌ Đầu hàng! Google sập quá 3 lần. Chịu thua hôm nay!")
+                print("❌ Đầu hàng! Google sập quá 3 lần.")
                 exit()
 
-    # Đẩy báo cáo lên Notion thành một trang đặc biệt
-    create_url = "https://api.notion.com/v1/pages"
-    new_page_data = {
-        "parent": {"database_id": DATABASE_ID},
-        "properties": {
-            "Name": {"title": [{"text": {"content": f"🏆 [BÁO CÁO] Tổng kết & Chiến thuật tuần này ({now.day}/{now.month})"}}]},
-            "Date": {"date": {"start": now.strftime("%Y-%m-%d")}}
-        },
-        "children": text_to_blocks(report_text)
-    }
-    create_res = requests.post(create_url, headers=HEADERS, json=new_page_data)
-    if create_res.status_code == 200:
-        print(f"✅ Đã lập báo cáo thành công! Mở Notion xem chiến thuật tuần sau đi fen: {create_res.json().get('url')}")
-    else:
-        print(f"❌ Lỗi khi tạo trang báo cáo: {create_res.text}")
+    # Tạo trang báo cáo bất chấp độ dài
+    title = f"🏆 [BÁO CÁO] Tổng kết & Chiến thuật tuần này ({now.day}/{now.month})"
+    create_notion_page_safe(DATABASE_ID, title, now.strftime("%Y-%m-%d"), report_text)
     exit()
-
 
 # ═════════════════════════════════════════════════════════════════════════════
 # TRƯỜNG HỢP 2: CÁC NGÀY TRONG TUẦN - CHẠY TẠO TEMPLATE HÀNG NGÀY
@@ -220,21 +249,9 @@ for attempt in range(max_retries):
             print("⏳ Máy chủ kẹt mạng, kiên nhẫn chờ 30 giây rồi chọc lại...")
             time.sleep(30)
         else:
-            print("❌ Đầu hàng! Google sập quá 3 lần. Chịu thua hôm nay!")
+            print("❌ Đầu hàng! Google sập quá 3 lần.")
             exit()
 
-create_url = "https://api.notion.com/v1/pages"
-new_page_data = {
-    "parent": {"database_id": DATABASE_ID},
-    "properties": {
-        "Name": {"title": [{"text": {"content": f"{ten_buoi} ({now.day}/{now.month})"}}]},
-        "Date": {"date": {"start": now.strftime("%Y-%m-%d")}}
-    },
-    "children": text_to_blocks(clean_template)
-}
-
-create_res = requests.post(create_url, headers=HEADERS, json=new_page_data)
-if create_res.status_code == 200:
-    print(f"✅ Tạo thành công log ngày mới! Link: {create_res.json().get('url')}")
-else:
-    print(f"❌ Lỗi: {create_res.text}")
+# Tạo trang template tập hàng ngày bất chấp độ dài
+title = f"{ten_buoi} ({now.day}/{now.month})"
+create_notion_page_safe(DATABASE_ID, title, now.strftime("%Y-%m-%d"), clean_template)
