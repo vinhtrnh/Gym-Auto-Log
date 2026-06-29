@@ -17,10 +17,10 @@ HEADERS = {
 
 # Lịch tập mẫu của ẻm
 LICH_TAP = {
-    0: "Thân trên",
+    0: "Thân trên A",
     1: "Thân dưới",
     2: "Nghỉ",
-    3: "Thân trên",
+    3: "Thân trên B",
     4: "Thân dưới",
     5: "Tay Vai",
     6: "Nghỉ" # Chủ Nhật nghỉ tập -> Dùng làm ngày tổng kết
