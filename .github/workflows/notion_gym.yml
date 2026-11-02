@@ -1,5 +1,5 @@
 name: Notion Gym Auto Log
-
+ 
 on:
   schedule:
     - cron: '0 21 * * *' # Chạy lúc 4h sáng VN (21h UTC)
