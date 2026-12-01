@@ -1,4 +1,4 @@
-# 🏋️ Gym Log Bot — Hướng dẫn setup
+ # 🏋️ Gym Log Bot — Hướng dẫn setup
  
 Bot tự động tạo template tập gym lên Notion mỗi sáng, dùng Gemini AI để phân tích log tuần trước.
 
