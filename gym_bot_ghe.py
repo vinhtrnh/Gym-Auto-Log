@@ -87,7 +87,7 @@ def create_notion_page_safe(database_id, title_str, date_str, text_content):
     res = requests.post(create_url, headers=HEADERS, json=new_page_data)
     if res.status_code != 200:
         print(f"❌ Lỗi tạo page: {res.text}")
-        return
+        raise SystemExit(1)
         
     page_data = res.json()
     page_id = page_data['id']
@@ -102,10 +102,25 @@ def create_notion_page_safe(database_id, title_str, date_str, text_content):
         append_res = requests.patch(append_url, headers=HEADERS, json={"children": chunk})
         if append_res.status_code != 200:
             print(f"⚠️ Bị kẹt lúc nhồi thêm text phụ: {append_res.text}")
-            break
+            raise SystemExit(1)
             
     print(f"✅ Đã tạo/nhồi text thành công! Mở Notion xem đi fen: {page_url}")
 
+
+# Chống tạo trùng: hôm nay có trang rồi thì dừng
+keyword = "BÁO CÁO" if now.weekday() == 6 else ten_buoi
+check = requests.post(
+    f"https://api.notion.com/v1/databases/{DATABASE_ID}/query",
+    headers=HEADERS, timeout=30,
+    json={"filter": {"and": [
+        {"property": "Date", "date": {"equals": now.strftime("%Y-%m-%d")}},
+        {"property": "Name", "title": {"contains": keyword}},
+    ]}},
+)
+check.raise_for_status()
+if check.json()["results"]:
+    print("Hôm nay có trang rồi, bỏ qua.")
+    exit()
 
 # ═════════════════════════════════════════════════════════════════════════════
 # TRƯỜNG HỢP 1: CHỦ NHẬT - CHẠY BÁO CÁO TỔNG KẾT TUẦN
@@ -157,7 +172,7 @@ if now.weekday() == 6:
 
     if not comparison_data.strip():
         print("❌ Không đủ dữ liệu tuần này và tuần trước để phân tích.")
-        exit()
+        raise SystemExit(1)
 
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = f"""Bạn là một chuyên gia huấn luyện thể hình (PT AI) chuyên sâu về Progressive Overload. 
@@ -174,7 +189,7 @@ Nhiệm vụ của bạn: Hãy viết một bản báo cáo tổng kết ngắn 
     report_text = ""
     for attempt in range(max_retries):
         try:
-            response = client.models.generate_content(model='gemini-2.5-flash', contents=prompt)
+            response = client.models.generate_content(model='gemini-3.5-flash-lite', contents=prompt)
             report_text = response.text.strip()
             print("✅ Gemini đã phân tích xong báo cáo tuần cho ẻm!")
             break
@@ -185,7 +200,7 @@ Nhiệm vụ của bạn: Hãy viết một bản báo cáo tổng kết ngắn 
                 time.sleep(30)
             else:
                 print("❌ Đầu hàng! Google sập quá 3 lần.")
-                exit()
+                raise SystemExit(1)
 
     title = f"🏆 [BÁO CÁO] Tổng kết & Chiến thuật tuần này ({now.day}/{now.month})"
     create_notion_page_safe(DATABASE_ID, title, now.strftime("%Y-%m-%d"), report_text)
@@ -210,7 +225,7 @@ res = requests.post(query_url, headers=HEADERS, json=query_data).json()
 
 if not res.get('results'):
     print(f"❌ Không tìm thấy mẫu '{ten_buoi}' của ẻm.")
-    exit()
+    raise SystemExit(1)
 
 last_page = None
 today_str = now.strftime("%Y-%m-%d")
@@ -226,7 +241,7 @@ content_str = get_page_content(last_page['id'], last_page)
 
 if not content_str.strip():
     print("❌ Không có nội dung để dọn dẹp template.")
-    exit()
+    raise SystemExit(1)
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 prompt = f"""Đây là log tập gym tuần trước:\n{content_str}\n
@@ -241,7 +256,7 @@ max_retries = 3
 clean_template = ""
 for attempt in range(max_retries):
     try:
-        response = client.models.generate_content(model='gemini-2.5-flash', contents=prompt)
+        response = client.models.generate_content(model='gemini-3.5-flash-lite', contents=prompt)
         clean_template = response.text.strip()
         print("✅ Gemini đã tạo template xong!")
         break
@@ -252,7 +267,7 @@ for attempt in range(max_retries):
             time.sleep(30)
         else:
             print("❌ Đầu hàng! Google sập quá 3 lần.")
-            exit()
+            raise SystemExit(1)
 
 title = f"{ten_buoi} ({now.day}/{now.month})"
 create_notion_page_safe(DATABASE_ID, title, now.strftime("%Y-%m-%d"), clean_template)
