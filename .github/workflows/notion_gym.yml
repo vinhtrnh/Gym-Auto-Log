@@ -1,8 +1,6 @@
 name: Notion Gym Auto Log
  
 on:
-  schedule:
-    - cron: '0 21 * * *' # Chạy lúc 4h sáng VN (21h UTC)
   workflow_dispatch: 
 
 jobs:
@@ -25,6 +23,7 @@ jobs:
         run: python gym_bot.py
         
       - name: Chạy Bot cho Ghệ
+        if: always()
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATABASE_ID_GHE: ${{ secrets.NOTION_DATABASE_ID_GHE }}
